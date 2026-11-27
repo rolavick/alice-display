@@ -1,6 +1,7 @@
 # Local AO2D inputs and generated candidates
 data/
 events/
+examples/roman/
 
 # Render outputs and Blender projects
 renders/
