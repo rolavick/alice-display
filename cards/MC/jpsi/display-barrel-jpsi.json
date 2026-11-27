@@ -1,0 +1,18 @@
+{
+  "extends": "display-barrel.json",
+  "camera": {
+    "azimuth": 80,
+    "elevation": 38,
+    "zoom": 1.6
+  },
+  "cutout": {
+    "phi_center": 85,
+    "phi_width": 178
+  },
+  "styles": {
+    "TRACK_BARREL": {
+      "thickness": 0.016,
+      "glow": 1.5
+    }
+  }
+}

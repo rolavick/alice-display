@@ -23,6 +23,11 @@ __pycache__/
 # OS and editor state
 .DS_Store
 *~
+.idea/
+
+# Claude Code local state
+.claude/
+CLAUDE.local.md
 
 # Custom exported geometry
 work/

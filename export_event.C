@@ -211,6 +211,11 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
   const bool pvOnly = conf.GetValue("Barrel.RequirePVContributor", 0);
   const float maxLength = conf.GetValue("Barrel.MaxLengthCm", 600.);
   const float maxChord = conf.GetValue("Barrel.MaxChordCm", 10.);
+  // Optional cuts on the sum of all accepted tracks (empty System.Charge = any)
+  const std::string systemCharge = conf.GetValue("System.Charge", "");
+  const double systemPtMin = conf.GetValue("System.Pt.Min", 0.), systemPtMax = conf.GetValue("System.Pt.Max", 1e9);
+  const double systemMassMin = conf.GetValue("System.Mass.Min", 0.), systemMassMax = conf.GetValue("System.Mass.Max", 1e9);
+  const double trackMass = conf.GetValue("System.TrackMass", 0.13957);
 
   auto* aod = TFile::Open(input);
   auto& ccdb = o2::ccdb::BasicCCDBManager::instance();
@@ -323,9 +328,9 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
 
     // Select tracks using momentum extrapolated to the assigned vertex
     std::map<long long, std::vector<int>> groups[2];
-    std::vector<std::array<float, 2>> vertexKinematics[2] = {
-      std::vector<std::array<float, 2>>(barrel ? barrel->GetEntries() : 0),
-      std::vector<std::array<float, 2>>(forward ? forward->GetEntries() : 0)
+    std::vector<std::array<float, 4>> vertexKinematics[2] = {
+      std::vector<std::array<float, 4>>(barrel ? barrel->GetEntries() : 0),
+      std::vector<std::array<float, 4>>(forward ? forward->GetEntries() : 0)
     };
     int barrelCollision = -1;
     float bx = 0, by = 0, bz = 0, alpha = 0, snp = 0, btgl = 0, bqpt = 0;
@@ -362,7 +367,7 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
         const long long key = mode == "collision" ? barrelCollision : static_cast<long long>(bcs[bcRow]);
         if (key >= 0) {
           groups[0][key].push_back(i);
-          vertexKinematics[0][i] = {pt, eta};
+          vertexKinematics[0][i] = {pt, eta, par.getPhi(), bqpt > 0 ? 1.f : -1.f};
         }
       }
     }
@@ -401,7 +406,7 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
         const long long key = mode == "collision" ? forwardCollision : static_cast<long long>(bcs[bcRow]);
         if (key >= 0) {
           groups[1][key].push_back(i);
-          vertexKinematics[1][i] = {pt, eta};
+          vertexKinematics[1][i] = {pt, eta, float(std::atan2(par.py(), par.px())), fqpt > 0 ? 1.f : -1.f};
         }
       }
     }
@@ -429,6 +434,23 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       if ((bcMin >= 0 && candidateBC < ULong64_t(bcMin)) ||
           (bcMax >= 0 && candidateBC > ULong64_t(bcMax))) continue;
 
+      // Sum all accepted tracks with the same mass hypothesis
+      int systemQ = 0;
+      double px = 0, py = 0, pz = 0, energy = 0;
+      for (int kind = 0; kind < 2; ++kind)
+        for (int row : groups[kind][key]) {
+          const auto& k = vertexKinematics[kind][row];
+          const double p[3] = {k[0] * std::cos(k[2]), k[0] * std::sin(k[2]), k[0] * std::sinh(k[1])};
+          px += p[0]; py += p[1]; pz += p[2];
+          energy += std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2] + trackMass * trackMass);
+          systemQ += int(k[3]);
+        }
+      float systemPt = std::hypot(px, py);
+      float systemMass = std::sqrt(std::max(0., energy * energy - px * px - py * py - pz * pz));
+      if ((!systemCharge.empty() && systemQ != std::stoi(systemCharge)) ||
+          systemPt < systemPtMin || systemPt > systemPtMax ||
+          systemMass < systemMassMin || systemMass > systemMassMax) continue;
+
       std::ostringstream filename;
       filename << outputDir << "/candidate_" << std::setw(4) << std::setfill('0') << selected << ".root";
       TFile output(filename.str().c_str(), "RECREATE");
@@ -444,6 +466,8 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       info.Branch("bc", &candidateBC); info.Branch("timestampMs", &timestampMs);
       info.Branch("collision", &collision); info.Branch("contributors", &contributorsEvent);
       info.Branch("nBarrel", &nBarrel); info.Branch("nForward", &nForward);
+      info.Branch("systemCharge", &systemQ); info.Branch("systemPt", &systemPt);
+      info.Branch("systemMass", &systemMass);
       info.Fill();
 
       TTree tree("tracks", "Track trajectories in ALICE centimeters");
@@ -486,7 +510,8 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       info.Write();
       tree.Write();
       output.Close();
-      std::cout << filename.str() << "  BC=" << candidateBC << "  tracks=" << trackId << '\n';
+      std::cout << filename.str() << "  DF=" << dfName << "  BC=" << candidateBC << "  tracks=" << trackId
+                << "  Q=" << systemQ << "  pT=" << systemPt << "  M=" << systemMass << '\n';
       ++selected;
     }
     for (auto* tree : {barrel, extra, forward})
