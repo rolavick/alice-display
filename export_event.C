@@ -216,6 +216,9 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
   const double systemPtMin = conf.GetValue("System.Pt.Min", 0.), systemPtMax = conf.GetValue("System.Pt.Max", 1e9);
   const double systemMassMin = conf.GetValue("System.Mass.Min", 0.), systemMassMax = conf.GetValue("System.Mass.Max", 1e9);
   const double trackMass = conf.GetValue("System.TrackMass", 0.13957);
+  // Optional strict cuts (Min < amplitude < Max) on the summed FT0 amplitude per side in the candidate BC (no FT0 entry = 0)
+  const double ft0Min[2] = {conf.GetValue("FT0.AmplitudeA.Min", -1.), conf.GetValue("FT0.AmplitudeC.Min", -1.)};
+  const double ft0Max[2] = {conf.GetValue("FT0.AmplitudeA.Max", 1e12), conf.GetValue("FT0.AmplitudeC.Max", 1e12)};
 
   auto* aod = TFile::Open(input);
   auto& ccdb = o2::ccdb::BasicCCDBManager::instance();
@@ -301,6 +304,25 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
         vertexCov[i] = {covXX, covYY};
       }
       collisions->ResetBranchAddresses();
+    }
+
+    // Sum the FT0 amplitudes per side for each global BC
+    std::map<ULong64_t, std::array<float, 2>> ft0Amplitude;
+    if (auto* ft0 = aodTree(df, "O2ft0")) {
+      int ft0BC = -1, sizeA = 0, sizeC = 0;
+      float amplitudeA[256], amplitudeC[256];
+      ft0->SetBranchStatus("*", 0);
+      use(ft0, "fIndexBCs", &ft0BC);
+      use(ft0, "fAmplitudeA_size", &sizeA); use(ft0, "fAmplitudeA", amplitudeA);
+      use(ft0, "fAmplitudeC_size", &sizeC); use(ft0, "fAmplitudeC", amplitudeC);
+      for (Long64_t i = 0; i < ft0->GetEntries(); ++i) {
+        ft0->GetEntry(i);
+        if (ft0BC < 0 || ft0BC >= int(bcs.size())) continue;
+        auto& sum = ft0Amplitude[bcs[ft0BC]];
+        for (int j = 0; j < sizeA; ++j) sum[0] += amplitudeA[j];
+        for (int j = 0; j < sizeC; ++j) sum[1] += amplitudeC[j];
+      }
+      ft0->ResetBranchAddresses();
     }
 
     // Assign the first BC in each ambiguous track's compatible BC slice
@@ -433,6 +455,10 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       ULong64_t candidateBC = mode == "collision" ? bcs[collisionBC[collision]] : static_cast<ULong64_t>(key);
       if ((bcMin >= 0 && candidateBC < ULong64_t(bcMin)) ||
           (bcMax >= 0 && candidateBC > ULong64_t(bcMax))) continue;
+      auto ft0It = ft0Amplitude.find(candidateBC);
+      float ft0A = ft0It != ft0Amplitude.end() ? ft0It->second[0] : 0.f;
+      float ft0C = ft0It != ft0Amplitude.end() ? ft0It->second[1] : 0.f;
+      if (!(ft0A > ft0Min[0] && ft0A < ft0Max[0] && ft0C > ft0Min[1] && ft0C < ft0Max[1])) continue;
 
       // Sum all accepted tracks with the same mass hypothesis
       int systemQ = 0;
@@ -468,6 +494,7 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       info.Branch("nBarrel", &nBarrel); info.Branch("nForward", &nForward);
       info.Branch("systemCharge", &systemQ); info.Branch("systemPt", &systemPt);
       info.Branch("systemMass", &systemMass);
+      info.Branch("ft0AmplitudeA", &ft0A); info.Branch("ft0AmplitudeC", &ft0C);
       info.Fill();
 
       TTree tree("tracks", "Track trajectories in ALICE centimeters");
@@ -511,7 +538,8 @@ void export_event(const char* input = "AO2D.root", const char* outputDir = "even
       tree.Write();
       output.Close();
       std::cout << filename.str() << "  DF=" << dfName << "  BC=" << candidateBC << "  tracks=" << trackId
-                << "  Q=" << systemQ << "  pT=" << systemPt << "  M=" << systemMass << '\n';
+                << "  Q=" << systemQ << "  pT=" << systemPt << "  M=" << systemMass
+                << "  FT0A=" << ft0A << "  FT0C=" << ft0C << '\n';
       ++selected;
     }
     for (auto* tree : {barrel, extra, forward})
