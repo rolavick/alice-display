@@ -1,0 +1,18 @@
+{
+  "extends": "../display-forward.json",
+  "camera": {
+    "azimuth": 70,
+    "elevation": 32,
+    "zoom": 1.0
+  },
+  "cutout": {
+    "phi_center": null,
+    "phi_width": 140
+  },
+  "styles": {
+    "TRACK_BARREL": {
+      "thickness": 0.03,
+      "glow": 1.5
+    }
+  }
+}
